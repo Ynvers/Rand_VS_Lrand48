@@ -59,9 +59,22 @@ int main() {
 	while (wait(NULL) > 0);
 	printf("[PERE] Tous les fils ont fini !\n");
 
-	for(int j=0; j<=30; j++)
-		printf("Index %d : %u\n", j, table[j]);
+	printf("[INFO] Génération de l'histogramme compressé sur valeurs...\n");
+	FILE *f = fopen("../data/histogramme.txt", "w");
+	if (f == NULL)
+	{
+		perror("Erreur à l'ouverture du fichier");
+		exit(1);
+	}
 
+	for (size_t k = 0; k < nombre_cases; k++)
+	{
+		fprintf(f, "%zu %u\n", k, table[k]);
+	}
+	fclose(f);
+	tracer_courbe();
+    printf("[INFO] Fichier raw_data.dat généré.\n");
+	
 	shmdt(table);
 	shmctl(shmid, IPC_RMID, NULL);
 	printf("[INFO] Nettoyage terminé.\n");
