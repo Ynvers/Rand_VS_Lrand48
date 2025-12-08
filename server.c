@@ -32,7 +32,10 @@ int main() {
 	printf("[SERVEUR] Allocation de %.2f Go...\n", (double)taille_totale / (1024*1024*1024));
 	table = calloc(nombre_cases, sizeof(unsigned int));
 	if (!table)
-		perror("Erreur calloc"); exit(1);
+	{
+		perror("Erreur calloc"); 
+		exit(1);
+	}
 
 	nb_tirage_par_thread = (((size_t)RAND_MAX * 5) / n_cpus);
 
@@ -88,8 +91,31 @@ int main() {
 	printf("[SERVEUR] Fusion terminée.\n");
 		
 	// Vérification
-	for(int j=0; j<=30; j++) printf("Index %d : %u\n", j, table[j]);
+	unsigned long somme_totale = 0;
+	unsigned long cases_non_nulles = 0;
 
+	printf("[SERVEUR] Vérification de l'intégrité des données...\n");
+	for(size_t i = 0; i < nombre_cases; i++) {
+		if (table[i] > 0) {
+			somme_totale += table[i];
+			cases_non_nulles++;
+		}
+	}
+
+	printf("------------------------------------------------\n");
+	printf("RÉSULTAT FINAL :\n");
+	printf("- Cases touchées (non nulles) : %lu\n", cases_non_nulles);
+	printf("- Total des tirages comptés   : %lu\n", somme_totale);
+		
+	size_t total_theorique = (((size_t)RAND_MAX * 5) * 2);
+	printf("- Total théorique attendu : %zu\n", total_theorique);
+
+	if (somme_totale > 0) {
+		printf("[SUCCES] Le calcul a bien eu lieu !\n");
+	} else {
+		printf("[ECHEC] Le tableau est vide.\n");
+	}
+	printf("------------------------------------------------\n");
 	free(buffer_reseau);
 	free(table); // Libère la variable globale
 	close(new_socket);
