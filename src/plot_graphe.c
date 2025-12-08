@@ -16,7 +16,7 @@ void tracer_courbe()
     fprintf(gp, "set term pngcairo size 1200,800 enhanced font 'Verdana,10'\n");
     fprintf(gp, "set output 'data/distribution_comparison.png'\n");
     fprintf(gp, "set title 'Comparaison des générateurs : rand() vs lrand48()'\n");
-    fprintf(gp, "set xlabel 'Index du Bucket (Normalisé)'\n");
+    fprintf(gp, "set xlabel 'Nombre généré (0 à RANGE_MAX-1)'\n");
     fprintf(gp, "set ylabel 'Fréquence'\n");
     fprintf(gp, "set grid\n");
     fprintf(gp, "set style data lines\n");

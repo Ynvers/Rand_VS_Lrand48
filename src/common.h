@@ -13,12 +13,13 @@
 #define SERVER_IP "127.0.0.1"
 
 // Configuration de l'histogramme
-#define NUM_BUCKETS 1000
+#define RANGE_MAX 1000
 // Nombre total de nombres aléatoires à générer
 #define NUM_ITERATIONS ((unsigned long)RAND_MAX * 10) 
 
-// Valeur max pour la normalisation (RAND_MAX est généralement 2^31-1)
-// Nous allons normaliser les deux générateurs vers des "seaux" (buckets) mappés [0..NUM_BUCKETS-1]
-// Index du seau = (valeur * NUM_BUCKETS) / MAX_VAL
+// Valeur max pour la normalisation
+// Nous générons des nombres [0..RANGE_MAX-1] directement.
+// Index du seau = valeur générée
+
 
 #endif

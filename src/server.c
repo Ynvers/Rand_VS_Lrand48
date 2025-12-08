@@ -10,24 +10,19 @@ void *worker_thread(void *arg) {
 	struct drand48_data buffer;
 	srand48_r(thread_id, &buffer);
 
-	unsigned long *local_hist = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	unsigned long *local_hist = calloc(RANGE_MAX, sizeof(unsigned long));
 	if(!local_hist) return NULL;
 
 	for (size_t k = 0; k < nb_tirage_par_thread; k++) {
-		long int r;
-		lrand48_r(&buffer, &r); // 0 à 2^31-1
+		long int r_val;
+		lrand48_r(&buffer, &r_val); 
 		
-		// Mappage vers le seau (bucket)
-		// lrand48 retourne [0, 2^31-1]
-		// seau = r * NUM_BUCKETS / 2^31
+		long r = r_val % RANGE_MAX;
 		
-		size_t bucket = (size_t)((double)r / 2147483648.0 * NUM_BUCKETS);
-		if (bucket >= NUM_BUCKETS) bucket = NUM_BUCKETS - 1;
-		
-		local_hist[bucket]++;
+		local_hist[r]++;
 	}
 
-	for(int i=0; i<NUM_BUCKETS; i++) {
+	for(int i=0; i<RANGE_MAX; i++) {
 		__sync_fetch_and_add(&server_histogram[i], local_hist[i]);
 	}
 	free(local_hist);
@@ -44,7 +39,7 @@ int main() {
 	printf("[SERVEUR] Démarrage du test de distribution LRAND48...\n");
     printf("[SERVEUR] Mon adresse IP est : ");
     fflush(stdout);
-    system("hostname -I | awk '{print $1}'"); // Affiche la première IP trouvée
+    if(system("hostname -I | awk '{print $1}'") == -1) {perror("system");} // Affiche la première IP trouvée
     printf("\n");
 
 	// Configuration Réseau (Bind/Listen tôt pour que le client puisse se connecter)
@@ -64,7 +59,7 @@ int main() {
 	}
 
 	// 1. Calcul Local
-	server_histogram = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	server_histogram = calloc(RANGE_MAX, sizeof(unsigned long));
 	if (!server_histogram) { perror("calloc"); exit(1); }
 		
 	nb_tirage_par_thread = NUM_ITERATIONS / n_cpus;
@@ -84,10 +79,10 @@ int main() {
 	printf("[SERVEUR] En attente du client...\n");
 	new_socket = accept(server_fd, (struct sockaddr *)&address, &addrlen);
 
-	client_histogram = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	client_histogram = calloc(RANGE_MAX, sizeof(unsigned long));
 		
 	size_t total_received = 0;
-	size_t expected_bytes = NUM_BUCKETS * sizeof(unsigned long);
+	size_t expected_bytes = RANGE_MAX * sizeof(unsigned long);
 	ssize_t bytes;
 		
 	printf("[SERVEUR] Réception des données client...\n");
@@ -105,7 +100,7 @@ int main() {
 	if (!f) { perror("fopen"); exit(1); }
 	// En-tête
 	fprintf(f, "# Bucket Client(Rand) Serveur(Lrand48)\n");
-	for(int i=0; i<NUM_BUCKETS; i++) {
+	for(int i=0; i<RANGE_MAX; i++) {
 		fprintf(f, "%d %lu %lu\n", i, client_histogram[i], server_histogram[i]);
 	}
 	fclose(f);

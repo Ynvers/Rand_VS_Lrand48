@@ -13,26 +13,19 @@ void *worker_thread(void *arg) {
 	// Vu qu'on a 1000 buckets et potentiellement beaucoup de threads, la contention pourrait être élevée.
 	// Utilisons un histogramme local et fusionnons-le à la fin.
 		
-	unsigned long *local_hist = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	unsigned long *local_hist = calloc(RANGE_MAX, sizeof(unsigned long));
 	if(!local_hist) return NULL;
 
 	for (size_t k = 0; k < nb_tirage_par_thread; k++) {
-		long r = rand_r(&seed); // 0 à RAND_MAX
-		// Mappage vers le seau (bucket)
-		// Attention au dépassement : r * NUM_BUCKETS peut dépasser un int 32 bits
-		// RAND_MAX est constant.
-		
-		size_t bucket = (size_t)((double)r / (double)RAND_MAX * NUM_BUCKETS);
-		if (bucket >= NUM_BUCKETS) bucket = NUM_BUCKETS - 1;
-		
-		local_hist[bucket]++;
+		long r = rand_r(&seed) % RANGE_MAX; // 0 à RANGE_MAX-1
+		local_hist[r]++;
 	}
 
 	// Fusion vers global
 	// L'accès à l'histogramme global nécessite une protection si on n'utilisait pas d'atomiques.
 	// Mais comme on fusionne une fois à la fin, on peut utiliser un mutex ou un ajout atomique.
 	// L'ajout atomique est le plus simple.
-	for(int i=0; i<NUM_BUCKETS; i++) {
+	for(int i=0; i<RANGE_MAX; i++) {
 		__sync_fetch_and_add(&histogram[i], local_hist[i]);
 	}
 
@@ -50,8 +43,8 @@ int main(int argc, char *argv[]) {
 		
 	printf("[CLIENT] Connexion prévue vers : %s\n", server_ip);
 	printf("[CLIENT] Démarrage du test de distribution RAND...\n");
-	printf("[CLIENT] Allocation de l'histogramme (%d buckets)...\n", NUM_BUCKETS);
-	histogram = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	printf("[CLIENT] Allocation de l'histogramme (%d valeurs)...\n", RANGE_MAX);
+	histogram = calloc(RANGE_MAX, sizeof(unsigned long));
 	if (!histogram) { perror("calloc"); exit(1); }
 
 	nb_tirage_par_thread = NUM_ITERATIONS / n_cpus;
@@ -85,7 +78,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	printf("[CLIENT] Envoi des données...\n");
-	send(sock, histogram, NUM_BUCKETS * sizeof(unsigned long), 0);
+	send(sock, histogram, RANGE_MAX * sizeof(unsigned long), 0);
 		
 	printf("[CLIENT] Données envoyées. Sortie.\n");
 	free(histogram);
