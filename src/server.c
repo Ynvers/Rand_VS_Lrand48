@@ -1,124 +1,120 @@
-// server.c
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <pthread.h>
-#include <arpa/inet.h>
-#include <sys/sysinfo.h>
+#include "common.h"
+#include "plot_graphe.h" // On suppose qu'on va créer un header pour plot_graphe
 
-#define PORT 8080
-#define BUFFER_SIZE (64 * 1024) 
-
-unsigned int *table = NULL;
+unsigned long *server_histogram = NULL;
+unsigned long *client_histogram = NULL;
 size_t nb_tirage_par_thread = 0;
 
-
-void *tache_thread(void *arg) {
+void *worker_thread(void *arg) {
 	long thread_id = (long)arg;
-	unsigned int seed = (unsigned int)thread_id; 
+	struct drand48_data buffer;
+	srand48_r(thread_id, &buffer);
+
+	unsigned long *local_hist = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	if(!local_hist) return NULL;
 
 	for (size_t k = 0; k < nb_tirage_par_thread; k++) {
-		int r = rand_r(&seed);
-		__sync_fetch_and_add(&table[r], 1);
+		long int r;
+		lrand48_r(&buffer, &r); // 0 à 2^31-1
+		
+		// Mappage vers le seau (bucket)
+		// lrand48 retourne [0, 2^31-1]
+		// seau = r * NUM_BUCKETS / 2^31
+		
+		size_t bucket = (size_t)((double)r / 2147483648.0 * NUM_BUCKETS);
+		if (bucket >= NUM_BUCKETS) bucket = NUM_BUCKETS - 1;
+		
+		local_hist[bucket]++;
 	}
+
+	for(int i=0; i<NUM_BUCKETS; i++) {
+		__sync_fetch_and_add(&server_histogram[i], local_hist[i]);
+	}
+	free(local_hist);
 	return NULL;
 }
 
 int main() {
-	size_t nombre_cases = (size_t)RAND_MAX + 1;
-	size_t taille_totale = nombre_cases * sizeof(unsigned int);
-	int n_cpus = get_nprocs();
-
-	printf("[SERVEUR] Allocation de %.2f Go...\n", (double)taille_totale / (1024*1024*1024));
-	table = calloc(nombre_cases, sizeof(unsigned int));
-	if (!table)
-	{
-		perror("Erreur calloc"); 
-		exit(1);
-	}
-
-	nb_tirage_par_thread = (((size_t)RAND_MAX * 5) / n_cpus);
-
-	printf("[SERVEUR] Calcul local avec %d threads...\n", n_cpus);
-	pthread_t *threads_ids = malloc(n_cpus * sizeof(pthread_t));
-
-	for (long i = 0; i < n_cpus; i++)
-		pthread_create(&threads_ids[i], NULL, tache_thread, (void *)i);
-
-	for (int i = 0; i < n_cpus; i++)
-		pthread_join(threads_ids[i], NULL);
-	free(threads_ids);
-	printf("[SERVEUR] Calcul local terminé.\n");
-
-	// 3. Réseau : Préparation
 	int server_fd, new_socket;
 	struct sockaddr_in address;
 	int opt = 1;
-	int addrlen = sizeof(address);
+	socklen_t addrlen = sizeof(address);
+	int n_cpus = get_nprocs();
 
+	printf("[SERVEUR] Démarrage du test de distribution LRAND48...\n");
+    printf("[SERVEUR] Mon adresse IP est : ");
+    fflush(stdout);
+    system("hostname -I | awk '{print $1}'"); // Affiche la première IP trouvée
+    printf("\n");
+
+	// Configuration Réseau (Bind/Listen tôt pour que le client puisse se connecter)
 	server_fd = socket(AF_INET, SOCK_STREAM, 0);
 	setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-		
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = INADDR_ANY;
 	address.sin_port = htons(PORT);
 
-	bind(server_fd, (struct sockaddr *)&address, sizeof(address));
-	listen(server_fd, 3);
+	if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+		perror("échec du bind");
+		exit(1);
+	}
+	if (listen(server_fd, 3) < 0) {
+		perror("listen");
+		exit(1);
+	}
 
+	// 1. Calcul Local
+	server_histogram = calloc(NUM_BUCKETS, sizeof(unsigned long));
+	if (!server_histogram) { perror("calloc"); exit(1); }
+		
+	nb_tirage_par_thread = NUM_ITERATIONS / n_cpus;
+		
+	printf("[SERVEUR] Lancement de %d threads pour %ld itérations...\n", n_cpus, (long)NUM_ITERATIONS);
+	pthread_t *threads = malloc(n_cpus * sizeof(pthread_t));
+	for (long i = 0; i < n_cpus; i++) {
+		pthread_create(&threads[i], NULL, worker_thread, (void *)i);
+	}
+	for (int i = 0; i < n_cpus; i++) {
+		pthread_join(threads[i], NULL);
+	}
+	free(threads);
+	printf("[SERVEUR] Calcul local terminé.\n");
+
+	// 2. Réception Réseau
 	printf("[SERVEUR] En attente du client...\n");
-	new_socket = accept(server_fd, (struct sockaddr *)&address, (socklen_t*)&addrlen);
+	new_socket = accept(server_fd, (struct sockaddr *)&address, &addrlen);
 
-	// 4. Réception et Fusion
-	// On lit par petits paquets et on ajoute au tableau global
-	unsigned int *buffer_reseau = malloc(BUFFER_SIZE);
-	size_t index_courant = 0;
-	ssize_t octets_recus;
-
-	printf("[SERVEUR] Réception et fusion des données client...\n");
-	while ((octets_recus = recv(new_socket, buffer_reseau, BUFFER_SIZE, 0)) > 0) {
-		int nombre_entiers = octets_recus / sizeof(unsigned int);
+	client_histogram = calloc(NUM_BUCKETS, sizeof(unsigned long));
 		
-		for (int i = 0; i < nombre_entiers; i++) {
-			if (index_courant < nombre_cases) {
-				// ADDITION DIRECTE : Résultat Client + Résultat Serveur
-				table[index_courant] += buffer_reseau[i];
-				index_courant++;
-			}
-		}
-	}
-
-	printf("[SERVEUR] Fusion terminée.\n");
+	size_t total_received = 0;
+	size_t expected_bytes = NUM_BUCKETS * sizeof(unsigned long);
+	ssize_t bytes;
 		
-	// Vérification
-	unsigned long somme_totale = 0;
-	unsigned long cases_non_nulles = 0;
-
-	printf("[SERVEUR] Vérification de l'intégrité des données...\n");
-	for(size_t i = 0; i < nombre_cases; i++) {
-		if (table[i] > 0) {
-			somme_totale += table[i];
-			cases_non_nulles++;
-		}
+	printf("[SERVEUR] Réception des données client...\n");
+	while (total_received < expected_bytes) {
+		bytes = recv(new_socket, (unsigned char*)client_histogram + total_received, expected_bytes - total_received, 0);
+		if (bytes <= 0) break;
+		total_received += bytes;
 	}
-
-	printf("------------------------------------------------\n");
-	printf("RÉSULTAT FINAL :\n");
-	printf("- Cases touchées (non nulles) : %lu\n", cases_non_nulles);
-	printf("- Total des tirages comptés   : %lu\n", somme_totale);
-		
-	size_t total_theorique = (((size_t)RAND_MAX * 5) * 2);
-	printf("- Total théorique attendu : %zu\n", total_theorique);
-
-	if (somme_totale > 0) {
-		printf("[SUCCES] Le calcul a bien eu lieu !\n");
-	} else {
-		printf("[ECHEC] Le tableau est vide.\n");
-	}
-	printf("------------------------------------------------\n");
-	free(buffer_reseau);
-	free(table); // Libère la variable globale
+	printf("[SERVEUR] Reçu %ld octets du client.\n", total_received);
 	close(new_socket);
 	close(server_fd);
+
+	// 3. Sauvegarde des Données
+	FILE *f = fopen("data/results.dat", "w");
+	if (!f) { perror("fopen"); exit(1); }
+	// En-tête
+	fprintf(f, "# Bucket Client(Rand) Serveur(Lrand48)\n");
+	for(int i=0; i<NUM_BUCKETS; i++) {
+		fprintf(f, "%d %lu %lu\n", i, client_histogram[i], server_histogram[i]);
+	}
+	fclose(f);
+	printf("[SERVEUR] Données sauvegardées dans data/results.dat\n");
+
+	// 4. Graphique
+	tracer_courbe(); // Défnini dans plot_graphe.c
+
+	free(server_histogram);
+	free(client_histogram);
 	return 0;
 }
